@@ -1,10 +1,10 @@
 from collections import deque
 
 import pygame
-from winter_view import WIDTH, HEIGHT, TOP, BOTTOM, build_arena, draw
+from winter_view import (WIDTH, HEIGHT, TOP, BOTTOM, RADIUS, BUMPER, BUMPER_H,
+                         ball_radius, build_arena, draw)
 
 PAD_W, PAD_H = 15, 108
-RADIUS = 9
 TARGET = 5
 FPS = 60
 STEP_MS = 1000 / FPS
@@ -20,21 +20,28 @@ def reset_ball(ball, direction):
 
 
 def move_ball(ball, player, bot):
+    radius = ball_radius(ball)
     old_x = ball["x"]
     ball["trail"].append((old_x, ball["y"]))
     ball["x"] += ball["vx"]
     ball["y"] += ball["vy"]
-    if ball["y"] < TOP + RADIUS or ball["y"] > BOTTOM - RADIUS:
-        ball["y"] = clamp(ball["y"], TOP + RADIUS, BOTTOM - RADIUS)
+    if ball["y"] < TOP + radius or ball["y"] > BOTTOM - radius:
+        ball["y"] = clamp(ball["y"], TOP + radius, BOTTOM - radius)
         ball["vy"] = -ball["vy"]
 
     for pad, direction in ((player, 1), (bot, -1)):
-        face = pad.right + RADIUS if direction == 1 else pad.left - RADIUS
+        near_end = ball["y"] <= pad.top + BUMPER_H or ball["y"] >= pad.bottom - BUMPER_H
+        edge = pad.right if direction == 1 else pad.left
+        if near_end:
+            edge += BUMPER * direction
+        face = edge + radius * direction
         crossed = old_x >= face >= ball["x"] if direction == 1 else old_x <= face <= ball["x"]
-        on_pad = pad.top - RADIUS <= ball["y"] <= pad.bottom + RADIUS
+        on_pad = pad.top - radius <= ball["y"] <= pad.bottom + radius
         if crossed and on_pad:
-            ball["x"] = face
             ball["hits"] += 1
+            radius = ball_radius(ball)
+            ball["x"] = edge + radius * direction
+            ball["y"] = clamp(ball["y"], TOP + radius, BOTTOM - radius)
             speed = 5 + min(ball["hits"], 4)
             if ball["hits"] >= 4:
                 speed += 2
@@ -43,9 +50,9 @@ def move_ball(ball, player, bot):
             ball["vy"] = 6 * clamp(offset, -1, 1)
             break
 
-    if ball["x"] + RADIUS < 0:
+    if ball["x"] + radius < 0:
         return "bot"
-    if ball["x"] - RADIUS > WIDTH:
+    if ball["x"] - radius > WIDTH:
         return "player"
     return None
 

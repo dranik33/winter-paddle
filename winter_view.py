@@ -8,6 +8,14 @@ WIDTH, HEIGHT = 900, 560
 TOP, BOTTOM = 92, 486
 MINT, GOLD = "#7FF4E1", "#FFB28F"
 WHITE, ICE = "#F2FAFF", "#A9C6DE"
+RADIUS, LARGE_RADIUS = 9, 15
+BUMPER, BUMPER_H = 4, 15
+
+
+def ball_radius(ball):
+    if ball["hits"] % 4 == 2:
+        return LARGE_RADIUS
+    return RADIUS
 
 
 def build_arena():
@@ -57,12 +65,16 @@ def snowflake(screen, x, y, radius, color):
 
 
 def draw_paddle(screen, pad, color, fill):
-    pygame.draw.rect(screen, fill, pad.inflate(8, 8), border_radius=9)
+    pygame.draw.rect(screen, fill, pad.inflate(5, 6), border_radius=8)
     pygame.draw.rect(screen, color, pad, border_radius=7)
-    pygame.draw.line(screen, WHITE, (pad.centerx, pad.top + 10), (pad.centerx, pad.bottom - 10), 2)
-    snowflake(screen, pad.centerx, pad.centery, 6, fill)
-
-
+    for y in (pad.top, pad.bottom - BUMPER_H):
+        cap = pygame.Rect(pad.left - BUMPER, y, pad.width + 2 * BUMPER, BUMPER_H)
+        pygame.draw.rect(screen, fill, cap, border_radius=6)
+        pygame.draw.rect(screen, color, cap, 2, border_radius=6)
+    pygame.draw.circle(screen, fill, pad.center, 8)
+    pygame.draw.circle(screen, WHITE, (pad.centerx, pad.centery + 3), 4)
+    pygame.draw.circle(screen, WHITE, (pad.centerx, pad.centery - 3), 3)
+    pygame.draw.line(screen, GOLD, (pad.centerx - 3, pad.centery), (pad.centerx + 3, pad.centery))
 @lru_cache(maxsize=32)
 def glow(radius, color):
     stamp = pygame.Surface((radius * 2 + 2, radius * 2 + 2), pygame.SRCALPHA)
@@ -75,6 +87,7 @@ def glow(radius, color):
 
 def draw_ball(screen, ball, active):
     center = (round(ball["x"]), round(ball["y"]))
+    size = ball_radius(ball)
     hot = ball["hits"] >= 4
     aura = (255, 104, 49) if hot else (72, 196, 255)
     if active:
@@ -82,10 +95,10 @@ def draw_ball(screen, ball, active):
             radius = (17 if hot else 12) - age
             spark = glow(radius, aura)
             screen.blit(spark, spark.get_rect(center=(round(x), round(y))))
-    halo = glow(24 if hot else 19, aura)
+    halo = glow(size + (15 if hot else 10), aura)
     screen.blit(halo, halo.get_rect(center=center))
-    pygame.draw.circle(screen, "#FF894B" if hot else "#77DCFF", center, 11)
-    pygame.draw.circle(screen, "#FFF1BC" if hot else WHITE, center, 8)
+    pygame.draw.circle(screen, "#FF894B" if hot else "#77DCFF", center, size + 2)
+    pygame.draw.circle(screen, "#FFF1BC" if hot else WHITE, center, size)
     pygame.draw.circle(screen, "#FFFFFF", (center[0] - 2, center[1] - 2), 3)
 def draw(screen, arena, fonts, player, bot, ball, score, state):
     small, large = fonts
@@ -102,6 +115,8 @@ def draw(screen, arena, fonts, player, bot, ball, score, state):
         color = GOLD if ball["hits"] > i else "#34516E"
         pygame.draw.rect(screen, color, (394 + i * 29, 42, 24, 5), border_radius=2)
     heat = "ОГНЕННЫЙ МЯЧ" if ball["hits"] >= 4 else f'Удары {ball["hits"]}/4'
+    if ball_radius(ball) == LARGE_RADIUS:
+        heat += "   /   БОЛЬШОЙ МЯЧ"
     label(screen, small, heat, GOLD if ball["hits"] >= 4 else ICE, WIDTH // 2, 67)
     if state != "play":
         titles = {"serve": "На лёд!", "pause": "Пауза",
