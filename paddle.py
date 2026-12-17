@@ -1,119 +1,134 @@
 from collections import deque
-
 import pygame
-from winter_view import (WIDTH, HEIGHT, TOP, BOTTOM, RADIUS, BUMPER, BUMPER_H,
-                         ball_radius, build_arena, draw)
+from winter_view import WIDTH, HEIGHT, TOP, BOTTOM, render, load_scene
 
-PAD_W, PAD_H = 15, 108
 TARGET = 5
-FPS = 60
-STEP_MS = 1000 / FPS
+STEP = 1000 / 60
+PAD_H = 124
 
 
 def clamp(value, low, high):
     return max(low, min(value, high))
 
 
-def reset_ball(ball, direction):
-    ball.update(x=WIDTH / 2, y=(TOP + BOTTOM) / 2,
-                vx=5 * direction, vy=2, hits=0, trail=deque(maxlen=8))
+def serve(direction):
+    return dict(x=WIDTH / 2, y=(TOP + BOTTOM) / 2,
+                vx=6 * direction, vy=2, hits=0, radius=11,
+                trail=deque(maxlen=10), flash=0, impact=None)
 
 
-def move_ball(ball, player, bot):
-    radius = ball_radius(ball)
+def bounce(ball, pad, direction, edge):
+    ball["hits"] += 1
+    hits = ball["hits"]
+    ball["radius"] = 18 if hits % 4 == 2 else 11
+    speed = 6 + min(hits, 4)
+    if hits >= 4:
+        speed += 2
+    ball["vx"] = speed * direction
+    offset = (ball["y"] - pad.centery) / (PAD_H / 2)
+    ball["vy"] = 7 * clamp(offset, -1, 1)
+    radius = ball["radius"]
+    ball["x"] = edge + direction * radius
+    ball["y"] = clamp(ball["y"], TOP + radius, BOTTOM - radius)
+    ball["impact"] = (edge, round(ball["y"]))
+    ball["flash"] = 12
+
+
+def move_ball(ball, left, right):
     old_x = ball["x"]
     ball["trail"].append((old_x, ball["y"]))
     ball["x"] += ball["vx"]
     ball["y"] += ball["vy"]
-    if ball["y"] < TOP + radius or ball["y"] > BOTTOM - radius:
-        ball["y"] = clamp(ball["y"], TOP + radius, BOTTOM - radius)
+    ball["flash"] = max(0, ball["flash"] - 1)
+    r = ball["radius"]
+    if ball["y"] < TOP + r or ball["y"] > BOTTOM - r:
+        ball["y"] = clamp(ball["y"], TOP + r, BOTTOM - r)
         ball["vy"] = -ball["vy"]
 
-    for pad, direction in ((player, 1), (bot, -1)):
-        near_end = ball["y"] <= pad.top + BUMPER_H or ball["y"] >= pad.bottom - BUMPER_H
+    for pad, direction in ((left, 1), (right, -1)):
+        distance = abs(ball["y"] - pad.centery)
         edge = pad.right if direction == 1 else pad.left
-        if near_end:
-            edge += BUMPER * direction
-        face = edge + radius * direction
-        crossed = old_x >= face >= ball["x"] if direction == 1 else old_x <= face <= ball["x"]
-        on_pad = pad.top - radius <= ball["y"] <= pad.bottom + radius
-        if crossed and on_pad:
-            ball["hits"] += 1
-            radius = ball_radius(ball)
-            ball["x"] = edge + radius * direction
-            ball["y"] = clamp(ball["y"], TOP + radius, BOTTOM - radius)
-            speed = 5 + min(ball["hits"], 4)
-            if ball["hits"] >= 4:
-                speed += 2
-            ball["vx"] = speed * direction
-            offset = (ball["y"] - pad.centery) / (PAD_H / 2)
-            ball["vy"] = 6 * clamp(offset, -1, 1)
+        if distance >= PAD_H / 2 - 16:
+            edge += 4 * direction
+        face = edge + direction * r
+        approaching = ball["vx"] * direction < 0
+        crossed = (old_x - face) * (ball["x"] - face) <= 0
+        if approaching and crossed and distance <= PAD_H / 2 + r:
+            bounce(ball, pad, direction, edge)
             break
-
-    if ball["x"] + radius < 0:
-        return "bot"
-    if ball["x"] - radius > WIDTH:
-        return "player"
+    if ball["x"] + r < 0:
+        return 1
+    if ball["x"] - r > WIDTH:
+        return 0
     return None
+
+
+def move_pads(keys, mode, left, right, ball):
+    arrows = keys[pygame.K_DOWN] - keys[pygame.K_UP]
+    if mode == 2:
+        step = 8 * (keys[pygame.K_s] - keys[pygame.K_w])
+        other = 8 * arrows
+    else:
+        step = 8 * arrows
+        gap = round(ball["y"]) - right.centery
+        other = clamp(gap, -4, 4)
+    left.y = clamp(left.y + step, TOP, BOTTOM - PAD_H)
+    right.y = clamp(right.y + other, TOP, BOTTOM - PAD_H)
 
 
 def main():
     pygame.init()
     screen = pygame.display.set_mode((WIDTH, HEIGHT))
     pygame.display.set_caption("Зимний падл")
-    arena = build_arena()
+    scene = load_scene()
     clock = pygame.time.Clock()
-    fonts = (pygame.font.SysFont("arial", 19), pygame.font.SysFont("arial", 36, bold=True))
-    player = pygame.Rect(42, 0, PAD_W, PAD_H)
-    bot = pygame.Rect(WIDTH - 42 - PAD_W, 0, PAD_W, PAD_H)
-    player.centery = bot.centery = (TOP + BOTTOM) // 2
-    score = {"player": 0, "bot": 0}
-    ball = {}
-    reset_ball(ball, 1)
-    state = "serve"
+    left = pygame.Rect(88, 0, 20, PAD_H)
+    right = pygame.Rect(WIDTH - 108, 0, 20, PAD_H)
+    mode = 1
+    state = "reset"
+    pending = 0
     running = True
 
-    pending_ms = 0
     while running:
-        elapsed = min(clock.tick(FPS), 50)
+        elapsed = min(clock.tick(60), 50)
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
-            if event.type == pygame.KEYDOWN:
+            elif event.type == pygame.WINDOWFOCUSLOST and state == "play":
+                state = "pause"
+            elif event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
                     running = False
+                elif event.key == pygame.K_r:
+                    state = "reset"
+                elif event.key in (pygame.K_1, pygame.K_2) and state != "play":
+                    mode = 1 if event.key == pygame.K_1 else 2
+                    state = "reset"
                 elif event.key == pygame.K_SPACE:
                     if state in ("serve", "pause"):
                         state = "play"
                     elif state == "play":
                         state = "pause"
-                elif event.key == pygame.K_r:
-                    score = {"player": 0, "bot": 0}
-                    player.centery = bot.centery = (TOP + BOTTOM) // 2
-                    reset_ball(ball, 1)
-                    state = "serve"
 
-        if state == "play":
-            pending_ms += elapsed
-        else:
-            pending_ms = 0
+        if state == "reset":
+            score = [0, 0]
+            left.centery = right.centery = (TOP + BOTTOM) // 2
+            ball = serve(1)
+            state = "serve"
         keys = pygame.key.get_pressed()
-        while state == "play" and pending_ms >= STEP_MS:
-            pending_ms -= STEP_MS
-            step = 7 * (keys[pygame.K_DOWN] - keys[pygame.K_UP])
-            player.y = clamp(player.y + step, TOP, BOTTOM - PAD_H)
-            gap = round(ball["y"]) - bot.centery
-            bot.y = clamp(bot.y + clamp(gap, -3, 3), TOP, BOTTOM - PAD_H)
-            winner = move_ball(ball, player, bot)
+        pending = pending + elapsed if state == "play" else 0
+        while pending >= STEP and state == "play":
+            pending -= STEP
+            move_pads(keys, mode, left, right, ball)
+            winner = move_ball(ball, left, right)
             if winner is not None:
                 score[winner] += 1
                 if score[winner] == TARGET:
                     state = "end"
                 else:
-                    reset_ball(ball, -1 if winner == "player" else 1)
+                    ball = serve(-1 if winner == 0 else 1)
                     state = "serve"
-
-        draw(screen, arena, fonts, player, bot, ball, score, state)
+        render(screen, scene, left, right, ball, score, state, mode)
         pygame.display.flip()
     pygame.quit()
 

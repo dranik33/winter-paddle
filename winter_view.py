@@ -1,157 +1,143 @@
 import math
 from pathlib import Path
-
 from functools import lru_cache
-
 import pygame
 
-WIDTH, HEIGHT = 900, 560
-TOP, BOTTOM = 92, 486
-MINT, GOLD = "#7FF4E1", "#FFB28F"
-WHITE, ICE = "#F2FAFF", "#A9C6DE"
-RADIUS, LARGE_RADIUS = 9, 15
-BUMPER, BUMPER_H = 4, 15
+WIDTH, HEIGHT = 1120, 630
+TOP, BOTTOM = 55, 574
+BLUE, GOLD = "#ACECFF", "#FFD29A"
+WHITE = "#FFF8EA"
 
 
-def ball_radius(ball):
-    if ball["hits"] % 4 == 2:
-        return LARGE_RADIUS
-    return RADIUS
+def load_scene():
+    path = Path(__file__).parent / "assets" / "rink.png"
+    image = pygame.image.load(str(path)).convert()
+    scene = pygame.transform.smoothscale(image, (WIDTH, HEIGHT))
+    glass = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+    pygame.draw.rect(glass, (3, 14, 33, 39), (40, TOP, 1040, BOTTOM - TOP), border_radius=32)
+    for y in range(102, BOTTOM - 14, 25):
+        pygame.draw.line(glass, (255, 219, 171, 118), (560, y), (560, y + 10), 2)
+    scene.blit(glass, (0, 0))
+    return scene
 
 
-def build_arena():
-    asset = Path(__file__).with_name("assets") / "new-year-village.png"
-    photo = pygame.image.load(str(asset)).convert()
-    arena = pygame.transform.smoothscale(photo, (WIDTH, HEIGHT))
-    layer = pygame.Surface((WIDTH * 3, HEIGHT * 3), pygame.SRCALPHA)
-    court = pygame.Rect(28 * 3, TOP * 3, (WIDTH - 56) * 3, (BOTTOM - TOP) * 3)
-    pygame.draw.rect(layer, (5, 16, 35, 44), court, border_radius=78)
-    for width, alpha in ((33, 22), (21, 40), (12, 88), (6, 235)):
-        pygame.draw.rect(layer, (255, 158, 85, alpha), court.inflate(width, width), width, border_radius=81)
-    pygame.draw.rect(layer, "#FFE7BF", court, 4, border_radius=78)
-    for y in range(TOP + 24, BOTTOM - 10, 23):
-        pygame.draw.line(layer, (255, 208, 161, 130), (WIDTH * 3 // 2, y * 3), (WIDTH * 3 // 2, (y + 10) * 3), 4)
-    badge = [(348, 28), (552, 28), (574, 60), (552, TOP), (348, TOP), (326, 60)]
-    points = [(x * 3, y * 3) for x, y in badge]
-    pygame.draw.polygon(layer, "#091B31", points)
-    for width, color in ((21, (255, 153, 77, 65)), (11, (255, 166, 94, 175)), (5, "#FFDEAE")):
-        pygame.draw.lines(layer, color, True, points, width)
-    arena.blit(pygame.transform.smoothscale(layer, (WIDTH, HEIGHT)), (0, 0))
-    return arena
-def draw_snow(screen, elapsed):
-    for i in range(28):
-        x = (137 * i + elapsed // (44 + i % 9)) % WIDTH
-        y = 492 + (i * 17 + elapsed // (68 + i % 13)) % 16
-        shade = "#5E879D" if i % 4 == 0 else "#30516D"
-        pygame.draw.circle(screen, shade, (x, y), 2 if i % 7 == 0 else 1)
-@lru_cache(maxsize=64)
-def text_surface(font, message, color):
+@lru_cache(maxsize=96)
+def lettering(message, size, color):
+    font = pygame.font.SysFont("segoeui", size, bold=True)
     return font.render(message, True, color)
 
 
-def label(screen, font, message, color, x, y):
-    image = text_surface(font, message, color)
-    screen.blit(image, image.get_rect(center=(x, y)))
+def label(screen, message, size, color, x, y):
+    stamp = lettering(message, size, color)
+    screen.blit(stamp, stamp.get_rect(center=(x, y)))
 
 
-def snowflake(screen, x, y, radius, color):
-    for angle in (0, math.pi / 3, 2 * math.pi / 3):
-        dx, dy = math.cos(angle) * radius, math.sin(angle) * radius
-        pygame.draw.line(screen, color, (x - dx, y - dy), (x + dx, y + dy), 2)
+@lru_cache(maxsize=40)
+def glow(r, color):
+    sprite = pygame.Surface((2 * r, 2 * r), pygame.SRCALPHA)
+    for i in range(r, 0, -1):
+        opacity = int(185 * (1 - i / r) ** 2)
+        pygame.draw.circle(sprite, (*color, opacity), (r, r), i)
+    return sprite
 
 
-@lru_cache(maxsize=4)
-def paddle_sprite(width, height, color, fill):
-    sprite = pygame.Surface(((width + 20) * 3, (height + 12) * 3), pygame.SRCALPHA)
-    body = pygame.Rect(30, 18, width * 3, height * 3)
-    for spread, alpha in ((26, 22), (17, 40), (9, 60)):
-        pygame.draw.rect(sprite, (*pygame.Color(color)[:3], alpha), body.inflate(spread, spread), border_radius=22)
-    pygame.draw.rect(sprite, fill, body, border_radius=21)
-    pygame.draw.rect(sprite, color, body, 4, border_radius=21)
-    for y in (body.top, body.bottom - BUMPER_H * 3):
-        cap = pygame.Rect(body.left - BUMPER * 3, y, body.width + 2 * BUMPER * 3, BUMPER_H * 3)
-        pygame.draw.rect(sprite, fill, cap, border_radius=23)
-        pygame.draw.rect(sprite, color, cap, 4, border_radius=23)
-    return pygame.transform.smoothscale(sprite, (width + 20, height + 12))
-
-
-def draw_paddle(screen, pad, color, fill):
-    sprite = paddle_sprite(pad.width, pad.height, color, fill)
-    screen.blit(sprite, sprite.get_rect(center=pad.center))
-@lru_cache(maxsize=32)
-def glow(radius, color):
-    stamp = pygame.Surface((radius * 2 + 2, radius * 2 + 2), pygame.SRCALPHA)
-    center = (radius + 1, radius + 1)
-    for size in range(radius, 0, -1):
-        alpha = (radius - size + 1) * 125 // radius
-        pygame.draw.circle(stamp, (*color, alpha), center, size)
-    return stamp
+@lru_cache(maxsize=2)
+def paddle(blue):
+    rim = BLUE if blue else GOLD
+    fill = "#247BC7" if blue else "#CB501F"
+    sprite = pygame.Surface((144, 432), pygame.SRCALPHA)
+    body = pygame.Rect(42, 30, 60, 372)
+    for spread in range(48, 0, -2):
+        tint = (*pygame.Color(rim)[:3], (49 - spread) * 2)
+        pygame.draw.rect(sprite, tint, body.inflate(spread, spread), border_radius=32)
+    pygame.draw.rect(sprite, fill, body, border_radius=29)
+    pygame.draw.rect(sprite, rim, body, 6, border_radius=29)
+    pygame.draw.line(sprite, WHITE, (54, 72), (54, 359), 4)
+    for y in (30, 354):
+        cap = pygame.Rect(30, y, 84, 48)
+        pygame.draw.rect(sprite, fill, cap, border_radius=24)
+        pygame.draw.rect(sprite, rim, cap, 6, border_radius=24)
+    for angle in range(0, 180, 60):
+        delta = pygame.Vector2(20, 0).rotate(angle)
+        pygame.draw.line(sprite, WHITE, (72, 216) - delta, (72, 216) + delta, 4)
+    return pygame.transform.smoothscale(sprite, (48, 144))
 
 
 @lru_cache(maxsize=4)
-def ball_core(size, hot):
-    radius = size * 3
-    center = (radius + 8, radius + 8)
-    sprite = pygame.Surface((center[0] * 2, center[1] * 2), pygame.SRCALPHA)
-    pygame.draw.circle(sprite, "#FFA353" if hot else "#77DCFF", center, radius + 3)
-    pygame.draw.circle(sprite, "#B63321" if hot else "#8DDAFF", center, radius)
-    x, y = center
-    if hot:
-        pygame.draw.circle(sprite, "#FFE0A0", center, radius, 4)
-        ridge = [(x - radius // 2, y - radius // 2), (x, y - 5), (x - 6, y + 6), (x + radius // 2, y + radius // 2)]
-        pygame.draw.lines(sprite, "#FFD085", False, ridge, 3)
-    pygame.draw.circle(sprite, "#FFF4CD" if hot else WHITE, (x - 8, y - 8), 5)
-    return pygame.transform.smoothscale(sprite, (size * 2 + 5, size * 2 + 5))
+def core(r, hot):
+    side = (r + 2) * 6
+    image = pygame.Surface((side, side), pygame.SRCALPHA)
+    c = side // 2
+    dark = pygame.Color("#9D2213" if hot else "#147AB8")
+    light = pygame.Color("#FFAD38" if hot else "#DEF9FF")
+    for i in range(3 * r, 0, -1):
+        t = 1 - i / (3 * r)
+        pos = (c - int(t * r), c - int(t * r))
+        pygame.draw.circle(image, dark.lerp(light, t), pos, i)
+    pygame.draw.circle(image, WHITE, (c, c), 3 * r, 4)
+    pygame.draw.circle(image, WHITE, (c - r, c - r), 5)
+    return pygame.transform.smoothscale(image, (side // 3, side // 3))
 
 
-def draw_ball(screen, ball, active):
+def draw_ball(screen, ball):
     center = (round(ball["x"]), round(ball["y"]))
-    size = ball_radius(ball)
     hot = ball["hits"] >= 4
-    aura = (255, 104, 49) if hot else (72, 196, 255)
-    if active:
-        previous = center
-        for age, (x, y) in enumerate(reversed(ball["trail"])):
-            radius = (17 if hot else 12) - age
-            spark = glow(radius, aura)
-            point = (round(x), round(y))
-            screen.blit(spark, spark.get_rect(center=point))
-            if hot:
-                pygame.draw.line(screen, "#FB772F", previous, point, max(1, 6 - age))
-                if age < 4:
-                    pygame.draw.aaline(screen, "#FFCC80", previous, point)
-                if age % 2 == 0:
-                    offset = (age + 3) * (-1 if age % 4 else 1)
-                    pygame.draw.circle(screen, "#F2994F", (point[0], point[1] + offset), 1)
-            previous = point
-    halo = glow(size + (15 if hot else 10), aura)
+    color = (255, 92, 12) if hot else (56, 187, 255)
+    last = center
+    for age, point in enumerate(reversed(ball["trail"])):
+        radius = (27 if hot else 18) - age
+        spark = glow(radius, color)
+        screen.blit(spark, spark.get_rect(center=point))
+        if hot:
+            pygame.draw.line(screen, "#FF7723", last, point, 10 - age)
+            pygame.draw.aaline(screen, "#FFEC97", last, point)
+            offset = (age + 4) * (-1 if age % 2 else 1)
+            pygame.draw.aaline(screen, GOLD, point, (point[0] + 4, point[1] + offset / 2))
+        last = point
+    halo = glow(ball["radius"] + 23, color)
     screen.blit(halo, halo.get_rect(center=center))
-    core = ball_core(size, hot)
-    screen.blit(core, core.get_rect(center=center))
+    image = core(ball["radius"], hot)
+    screen.blit(image, image.get_rect(center=center))
+    if ball["flash"]:
+        x, y = ball["impact"]
+        distance = (13 - ball["flash"]) * 3
+        for i in range(8):
+            angle = i * math.pi / 4
+            ray = pygame.Vector2(math.cos(angle), math.sin(angle))
+            start = pygame.Vector2(x, y) + ray * distance
+            pygame.draw.aaline(screen, GOLD, start, start + ray * ball["flash"])
 
 
-@lru_cache(maxsize=1)
-def score_font():
-    return pygame.font.SysFont("bahnschrift", 50, bold=True, italic=True)
-
-
-def draw(screen, arena, fonts, player, bot, ball, score, state):
-    small, large = fonts
-    screen.blit(arena, (0, 0))
-    draw_snow(screen, pygame.time.get_ticks())
-    draw_paddle(screen, player, "#B8EEFF", "#257CB9")
-    draw_paddle(screen, bot, "#FFD8AB", "#B6542B")
-    draw_ball(screen, ball, state == "play")
-    label(screen, score_font(), str(score["player"]), "#C2EDFF", 408, 60)
-    label(screen, score_font(), ":", WHITE, 450, 59)
-    label(screen, score_font(), str(score["bot"]), "#FFD1A2", 492, 60)
-    if state != "play":
-        titles = {"serve": "На лёд!", "pause": "Пауза",
-                  "end": "Победа!" if score["player"] > score["bot"] else "Компьютер выиграл"}
-        hints = {"serve": "Пробел — подать мяч", "pause": "Пробел — продолжить", "end": "R — новый матч"}
-        pygame.draw.rect(screen, "#0B1D33", (239, 211, 422, 156), border_radius=24)
-        pygame.draw.rect(screen, "#4E8CAF", (239, 211, 422, 156), 2, border_radius=24)
-        snowflake(screen, 273, 244, 10, MINT)
-        snowflake(screen, 627, 244, 10, MINT)
-        label(screen, large, titles[state], WHITE, WIDTH // 2, 271)
-        label(screen, small, hints[state], MINT, WIDTH // 2, 323)
+def render(screen, scene, left, right, ball, score, state, mode):
+    screen.blit(scene, (0, 0))
+    time = pygame.time.get_ticks()
+    for i in range(34):
+        x = (137 * i + time // 65) % WIDTH
+        y = (73 * i + time // (24 + i % 12)) % HEIGHT
+        if y > 94:
+            pygame.draw.circle(screen, "#7799B9", (x, y), 1)
+    for pad, blue in ((left, True), (right, False)):
+        sprite = paddle(blue)
+        screen.blit(sprite, sprite.get_rect(center=pad.center))
+    label(screen, str(score[0]), 45, BLUE, 507, 45)
+    label(screen, ":", 36, WHITE, 560, 43)
+    label(screen, str(score[1]), 45, GOLD, 613, 45)
+    if state == "play":
+        draw_ball(screen, ball)
+        return
+    if state == "pause":
+        label(screen, "Пауза", 43, WHITE, 560, 235)
+        label(screen, "Пробел, чтобы продолжить", 21, BLUE, 560, 294)
+    elif state == "end":
+        title = "Победа!" if score[0] > score[1] else "Компьютер выиграл"
+        if mode == 2:
+            title = "Победа синих" if score[0] > score[1] else "Победа золотых"
+        label(screen, title, 44, WHITE, 560, 233)
+        label(screen, "R   Новый матч", 21, GOLD, 560, 296)
+    else:
+        solo = mode == 1
+        label(screen, "1   С компьютером", 21, WHITE if solo else "#91A8C2", 435, 201)
+        label(screen, "2   Вдвоём", 21, GOLD if not solo else "#91A8C2", 702, 201)
+        label(screen, "Пробел для подачи", 40, WHITE, 560, 265)
+        keys = "Стрелки вверх и вниз" if solo else "Слева W и S     Справа ↑ и ↓"
+        label(screen, keys, 20, BLUE, 560, 321)
