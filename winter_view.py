@@ -1,0 +1,117 @@
+import math
+import random
+from functools import lru_cache
+
+import pygame
+
+WIDTH, HEIGHT = 900, 560
+TOP, BOTTOM = 92, 486
+MINT, GOLD = "#7FF4E1", "#FFB28F"
+WHITE, ICE = "#F2FAFF", "#A9C6DE"
+
+
+def build_arena():
+    arena = pygame.Surface((WIDTH, HEIGHT)).convert()
+    for y in range(HEIGHT):
+        pygame.draw.line(arena, (8 + y // 34, 20 + y // 24, 43 + y // 17), (0, y), (WIDTH, y))
+    court = pygame.Rect(24, TOP, WIDTH - 48, BOTTOM - TOP)
+    pygame.draw.rect(arena, "#122D46", court, border_radius=18)
+    for inset in range(10, 58, 8):
+        border = court.inflate(-inset * 2, -inset * 2)
+        color = (25 + inset // 7, 54 + inset // 5, 76 + inset // 4)
+        pygame.draw.rect(arena, color, border, 1, border_radius=18)
+    for x in range(64, WIDTH - 40, 54):
+        pygame.draw.line(arena, "#20425F", (x, TOP + 10), (x, BOTTOM - 10))
+    for y in range(TOP + 36, BOTTOM, 36):
+        pygame.draw.line(arena, "#20425F", (34, y), (WIDTH - 34, y))
+    center = (WIDTH // 2, (TOP + BOTTOM) // 2)
+    pygame.draw.circle(arena, "#355C79", center, 78, 2)
+    pygame.draw.circle(arena, "#284C69", center, 59, 1)
+    pygame.draw.line(arena, "#355C79", (center[0], TOP + 8), (center[0], BOTTOM - 8), 2)
+    snow = random.Random(26)
+    for _ in range(112):
+        x, y = snow.randrange(32, WIDTH - 32), snow.randrange(TOP + 7, BOTTOM - 7)
+        pygame.draw.circle(arena, "#456783", (x, y), snow.choice((1, 1, 2)))
+    pygame.draw.rect(arena, "#5C9CB9", (24, TOP, WIDTH - 48, BOTTOM - TOP), 2, border_radius=18)
+    for x in range(49, WIDTH - 40, 25):
+        color = MINT if x % 2 else GOLD
+        pygame.draw.circle(arena, color, (x, TOP), 2)
+        pygame.draw.circle(arena, color, (x, BOTTOM), 2)
+    return arena
+
+
+@lru_cache(maxsize=64)
+def text_surface(font, message, color):
+    return font.render(message, True, color)
+
+
+def label(screen, font, message, color, x, y):
+    image = text_surface(font, message, color)
+    screen.blit(image, image.get_rect(center=(x, y)))
+
+
+def snowflake(screen, x, y, radius, color):
+    for angle in (0, math.pi / 3, 2 * math.pi / 3):
+        dx, dy = math.cos(angle) * radius, math.sin(angle) * radius
+        pygame.draw.line(screen, color, (x - dx, y - dy), (x + dx, y + dy), 2)
+
+
+def draw_paddle(screen, pad, color, fill):
+    pygame.draw.rect(screen, fill, pad.inflate(8, 8), border_radius=9)
+    pygame.draw.rect(screen, color, pad, border_radius=7)
+    pygame.draw.line(screen, WHITE, (pad.centerx, pad.top + 10), (pad.centerx, pad.bottom - 10), 2)
+    snowflake(screen, pad.centerx, pad.centery, 6, fill)
+
+
+@lru_cache(maxsize=32)
+def glow(radius, color):
+    stamp = pygame.Surface((radius * 2 + 2, radius * 2 + 2), pygame.SRCALPHA)
+    center = (radius + 1, radius + 1)
+    for size in range(radius, 0, -1):
+        alpha = (radius - size + 1) * 125 // radius
+        pygame.draw.circle(stamp, (*color, alpha), center, size)
+    return stamp
+
+
+def draw_ball(screen, ball, active):
+    center = (round(ball["x"]), round(ball["y"]))
+    hot = ball["hits"] >= 4
+    aura = (255, 104, 49) if hot else (72, 196, 255)
+    if active:
+        for age, (x, y) in enumerate(reversed(ball["trail"])):
+            radius = (17 if hot else 12) - age
+            spark = glow(radius, aura)
+            screen.blit(spark, spark.get_rect(center=(round(x), round(y))))
+    halo = glow(24 if hot else 19, aura)
+    screen.blit(halo, halo.get_rect(center=center))
+    pygame.draw.circle(screen, "#FF894B" if hot else "#77DCFF", center, 11)
+    pygame.draw.circle(screen, "#FFF1BC" if hot else WHITE, center, 8)
+    pygame.draw.circle(screen, "#FFFFFF", (center[0] - 2, center[1] - 2), 3)
+def draw(screen, arena, fonts, player, bot, ball, score, state):
+    small, large = fonts
+    screen.blit(arena, (0, 0))
+    draw_paddle(screen, player, MINT, "#287D83")
+    draw_paddle(screen, bot, GOLD, "#A45348")
+    draw_ball(screen, ball, state == "play")
+    label(screen, small, "ИГРОК", MINT, 124, 25)
+    label(screen, large, str(score["player"]), WHITE, 124, 58)
+    label(screen, small, "КОМПЬЮТЕР", GOLD, 776, 25)
+    label(screen, large, str(score["bot"]), WHITE, 776, 58)
+    label(screen, small, "ЗИМНИЙ ПАДЛ", WHITE, WIDTH // 2, 24)
+    for i in range(4):
+        color = GOLD if ball["hits"] > i else "#34516E"
+        pygame.draw.rect(screen, color, (394 + i * 29, 42, 24, 5), border_radius=2)
+    heat = "ОГНЕННЫЙ МЯЧ" if ball["hits"] >= 4 else f'Удары {ball["hits"]}/4'
+    label(screen, small, heat, GOLD if ball["hits"] >= 4 else ICE, WIDTH // 2, 67)
+    if state != "play":
+        titles = {"serve": "На лёд!", "pause": "Пауза",
+                  "end": "Победа!" if score["player"] > score["bot"] else "Компьютер выиграл"}
+        hints = {"serve": "Пробел — подать мяч", "pause": "Пробел — продолжить", "end": "R — новый матч"}
+        pygame.draw.rect(screen, "#102642", (239, 211, 422, 156), border_radius=24)
+        pygame.draw.rect(screen, "#4E8CAF", (239, 211, 422, 156), 2, border_radius=24)
+        snowflake(screen, 273, 244, 10, MINT)
+        snowflake(screen, 627, 244, 10, MINT)
+        label(screen, large, titles[state], WHITE, WIDTH // 2, 271)
+        label(screen, small, hints[state], MINT, WIDTH // 2, 323)
+    label(screen, small, "↑ / ↓   движение     ПРОБЕЛ   подача / пауза     R   заново     ESC   выход",
+          ICE, WIDTH // 2, 523)
